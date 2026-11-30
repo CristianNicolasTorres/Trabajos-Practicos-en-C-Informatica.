@@ -1,4 +1,4 @@
-# BMI Calculator in C
+# Trabajos Prácticos de Informática en C
 
 ## Description
 
