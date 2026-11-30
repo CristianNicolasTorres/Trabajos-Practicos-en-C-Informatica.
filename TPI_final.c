@@ -1,6 +1,4 @@
-/*
-URL del repositorio: https://github.com/tu_usuario/tu_repositorio
-*/
+https://github.com/CristianNicolasTorres/BMI-Calculator-in-C/blob/main/TPI_final.c
 
 #include <stdio.h>
 #include <stdlib.h>
