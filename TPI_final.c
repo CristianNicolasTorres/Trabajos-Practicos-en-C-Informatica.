@@ -1,5 +1,6 @@
 // https://github.com/CristianNicolasTorres/BMI-Calculator-in-C/blob/main/TPI_final.c
 
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,153 +15,289 @@ struct memory {
 static size_t cb(char *data, size_t size, size_t nmemb, void *clientp)
 {
 	size_t realsize = size * nmemb;
-	struct memory *mem = (struct memory *)clientp;
+	struct memory *mem = clientp;
 	
 	char *ptr = realloc(mem->response, mem->size + realsize + 1);
-	if(!ptr) return 0;
+	
+	if(ptr == NULL)
+		return 0;
 	
 	mem->response = ptr;
+	
 	memcpy(&(mem->response[mem->size]), data, realsize);
+	
 	mem->size += realsize;
-	mem->response[mem->size] = 0;
+	mem->response[mem->size] = '\0';
 	
 	return realsize;
 }
 
-void guardar_log(char *nombre, char *texto)
+int main(void)
 {
-	FILE *f = fopen("bot_log.txt", "a");
-	if (f != NULL) {
-		fprintf(f, "Usuario: %s | Mensaje: %s\n", nombre, texto);
-		fclose(f);
-	}
-}
-
-void enviar_mensaje(char *token, long chat_id, char *texto)
-{
-	CURL *curl;
-	char msg_fix[512];
-	char url_send[512];
-	int i, j = 0;
+	// Leemos el token
 	
-	for (i = 0; texto[i] != '\0' && j < 480; i++) {
-		if (texto[i] == ' ') {
-			msg_fix[j++] = '%';
-			msg_fix[j++] = '2';
-			msg_fix[j++] = '0';
-		} else {
-			msg_fix[j++] = texto[i];
-		}
-	}
-	msg_fix[j] = '\0';
+	FILE *archivo;
+	char token[200];
 	
-	sprintf(url_send, "https://api." "telegram.org/bot%s/sendMessage?chat_id=%ld&text=%s", token, chat_id, msg_fix);
+	archivo = fopen("token.txt", "r");
 	
-	curl = curl_easy_init();
-	if (curl) {
-		curl_easy_setopt(curl, CURLOPT_URL, url_send);
-		curl_easy_perform(curl);
-		curl_easy_cleanup(curl);
-	}
-}
-
-int main(int argc, char *argv[])
-{
-	char token[256];
-	char api_url[512];
-	FILE *f;
-	long last_update_id = 0;
-	
-	if (argc < 2) {
-		printf("Error: Falta pasar archivo token.txt\n");
+	if(archivo == NULL)
+	{
+		printf("Error al abrir el archivo\n");
 		return 1;
 	}
 	
-	f = fopen(argv[1], "r");
-	if (f == NULL) {
-		printf("Error al abrir archivo de token\n");
-		return 1;
-	}
+	fgets(token, 200, archivo);
+	fclose(archivo);
 	
-	fscanf(f, "%s", token);
-	fclose(f);
+	token[strcspn(token, "\r\n")] = '\0';
 	
-	printf("Token cargado: %s\n", token);
-	printf("Bot iniciado y escuchando mensajes...\n\n");
+	// Construimos las URL
 	
-	while (1) {
-		CURL *curl;
-		struct memory chunk = {0};
-		
-		if (last_update_id == 0) {
-			sprintf(api_url, "https://api." "telegram.org/bot%s/getUpdates", token);
-		} else {
-			sprintf(api_url, "https://api." "telegram.org/bot%s/getUpdates?offset=%ld", token, last_update_id + 1);
-		}
-		
-		curl = curl_easy_init();
-		if (curl) {
+	char api_url[600];
+	char send_url[1000];
+	
+	int offset = 0;
+	
+	// Inicializamos CURL
+	
+	curl_global_init(CURL_GLOBAL_DEFAULT);
+	
+	CURL *curl = curl_easy_init();
+	
+	CURLcode res;
+	
+	struct memory chunk = {NULL, 0};
+	
+	if(curl)
+	{
+		while(1)
+		{
+			// Consultamos getUpdates
+			
+			sprintf(api_url,
+					"https://api.telegram.org/bot%s/getUpdates?offset=%d",
+					token, offset);
+			
+			chunk.response = NULL;
+			chunk.size = 0;
+			
 			curl_easy_setopt(curl, CURLOPT_URL, api_url);
 			curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, cb);
 			curl_easy_setopt(curl, CURLOPT_WRITEDATA, (void *)&chunk);
 			
-			if (curl_easy_perform(curl) == 0 && chunk.response != NULL) {
-				char *p_upd = strstr(chunk.response, "\"update_id\":");
+			res = curl_easy_perform(curl);
+			
+			if(res == CURLE_OK && chunk.response != NULL)
+			{
+				printf("\nRespuesta recibida:\n%s\n", chunk.response);
 				
-				if (p_upd != NULL) {
-					long upd_id = 0;
-					long chat_id = 0;
-					char nombre[100] = "Usuario";
-					char texto[256] = "";
+				// Buscamos update_id
+				
+				char *posicion;
+				
+				posicion = strstr(chunk.response, "\"update_id\"");
+				
+				if(posicion != NULL)
+				{
+					posicion = strchr(posicion, ':');
 					
-					sscanf(p_upd, "\"update_id\":%ld", &upd_id);
-					if (upd_id > 0) {
-						last_update_id = upd_id;
-					}
-					
-					char *p_chat = strstr(chunk.response, "\"chat\":");
-					if (p_chat != NULL) {
-						char *p_id = strstr(p_chat, "\"id\":");
-						if (p_id != NULL) {
-							sscanf(p_id, "\"id\":%ld", &chat_id);
-						}
-					}
-					
-					char *p_name = strstr(chunk.response, "\"first_name\":\"");
-					if (p_name != NULL) {
-						sscanf(p_name, "\"first_name\":\"%99[^\"]\"", nombre);
-					}
-					
-					char *p_text = strstr(chunk.response, "\"text\":\"");
-					if (p_text != NULL) {
-						sscanf(p_text, "\"text\":\"%255[^\"]\"", texto);
-					}
-					
-					printf("Mensaje recibido de %s: %s\n", nombre, texto);
-					
-					guardar_log(nombre, texto);
-					
-					if (strstr(texto, "hola") != NULL || strstr(texto, "Hola") != NULL) {
-						char resp[256];
-						sprintf(resp, "Hola, %s", nombre);
-						enviar_mensaje(token, chat_id, resp);
-						guardar_log("BOT", resp);
-						printf("Bot respondio: %s\n", resp);
-					} else if (strstr(texto, "chau") != NULL || strstr(texto, "Chau") != NULL) {
-						char resp[256] = "Chau! Que tengas buen dia";
-						enviar_mensaje(token, chat_id, resp);
-						guardar_log("BOT", resp);
-						printf("Bot respondio: %s\n", resp);
+					if(posicion != NULL)
+					{
+						offset = atoi(posicion + 1) + 1;
 					}
 				}
 				
-				free(chunk.response);
+				// Buscamos el mensaje
+				
+				char *mensaje;
+				
+				mensaje = strstr(chunk.response, "\"message\":");
+				
+				if(mensaje != NULL)
+				{
+					long long chat_id = 0;
+					
+					char usuario[100] = "";
+					char texto[200] = "";
+					char respuesta[200] = "";
+					
+					// Extraemos chat_id
+					
+					char *chat;
+					
+					chat = strstr(mensaje, "\"chat\":");
+					
+					if(chat != NULL)
+					{
+						char *id;
+						
+						id = strstr(chat, "\"id\":");
+						
+						if(id != NULL)
+						{
+							id = strchr(id, ':');
+							
+							if(id != NULL)
+							{
+								chat_id = atoll(id + 1);
+							}
+						}
+						
+						// Extraemos first_name
+						
+						char *nombre;
+						
+						nombre = strstr(chat, "\"first_name\":");
+						
+						if(nombre != NULL)
+						{
+							nombre = strchr(nombre, ':');
+							
+							if(nombre != NULL)
+							{
+								nombre = strchr(nombre, '"');
+								
+								if(nombre != NULL)
+								{
+									nombre++;
+									
+									int i = 0;
+									
+									while(nombre[i] != '"' && i < 99)
+									{
+										usuario[i] = nombre[i];
+										i++;
+									}
+									
+									usuario[i] = '\0';
+								}
+							}
+						}
+					}
+					
+					// Extraemos el texto
+					
+					char *texto_mensaje;
+					
+					texto_mensaje = strstr(mensaje, "\"text\":");
+					
+					if(texto_mensaje != NULL)
+					{
+						texto_mensaje = strchr(texto_mensaje, ':');
+						
+						if(texto_mensaje != NULL)
+						{
+							texto_mensaje = strchr(texto_mensaje, '"');
+							
+							if(texto_mensaje != NULL)
+							{
+								texto_mensaje++;
+								
+								int i = 0;
+								
+								while(texto_mensaje[i] != '"' && i < 199)
+								{
+									texto[i] = texto_mensaje[i];
+									i++;
+								}
+								
+								texto[i] = '\0';
+							}
+						}
+					}
+					
+					printf("\nMensaje recibido: %s\n", texto);
+					printf("Chat ID obtenido: %lld\n", chat_id);
+					
+					// Preparamos la respuesta
+					
+					if(strstr(texto, "hola") != NULL)
+					{
+						sprintf(respuesta, "Hola, %s", usuario);
+					}
+					else if(strstr(texto, "chau") != NULL)
+					{
+						sprintf(respuesta, "Chau, que andes bien");
+					}
+					
+					printf("Respuesta a enviar: %s\n", respuesta);
+					
+					// Enviamos la respuesta
+					
+					if(chat_id != 0 && strlen(respuesta) > 0)
+					{
+						char *texto_codificado;
+						
+						texto_codificado = curl_easy_escape(curl, respuesta, 0);
+						
+						if(texto_codificado != NULL)
+						{
+							sprintf(send_url,
+									"https://api.telegram.org/bot%s/sendMessage?chat_id=%lld&text=%s",
+									token, chat_id, texto_codificado);
+							
+							curl_free(texto_codificado);
+							
+							// Liberamos la respuesta anterior
+							
+							free(chunk.response);
+							chunk.response = NULL;
+							chunk.size = 0;
+							
+							curl_easy_setopt(curl, CURLOPT_URL, send_url);
+							
+							res = curl_easy_perform(curl);
+							
+							// Comprobamos el resultado
+							
+							long codigo_http;
+							
+							curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &codigo_http);
+							
+							if(res != CURLE_OK)
+							{
+								printf("Error CURL: %s\n",
+									   curl_easy_strerror(res));
+							}
+							else
+							{
+								printf("\nRespuesta de Telegram:\n%s\n",
+									   chunk.response ? chunk.response : "Sin respuesta");
+								
+								if(codigo_http == 200)
+								{
+									printf("Mensaje enviado correctamente\n");
+								}
+								else
+								{
+									printf("Error de Telegram. Codigo HTTP: %ld\n",
+										   codigo_http);
+								}
+							}
+						}
+					}
+				}
 			}
-			curl_easy_cleanup(curl);
+			else
+			{
+				printf("Error al consultar Telegram: %s\n",
+					   curl_easy_strerror(res));
+			}
+			
+			// Liberamos memoria
+			
+			free(chunk.response);
+			chunk.response = NULL;
+			chunk.size = 0;
+			
+			sleep(2);
 		}
 		
-		sleep(2);
+		curl_easy_cleanup(curl);
 	}
+	
+	curl_global_cleanup();
 	
 	return 0;
 }
